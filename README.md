@@ -1,0 +1,64 @@
+# Identity Service
+
+Go service for identity and access. This scaffold provides process health, readiness, and metrics endpoints. Registration, login, persistence, and token flows are planned work and are not implemented yet.
+
+## Requirements
+
+- Go 1.27.5 (see `.tool-versions`)
+- `make`, golangci-lint 2.16.0, and Gitleaks 8.30.1
+- Docker for container builds
+
+Install Go 1.27.5 from the [official Go downloads](https://go.dev/dl/). Install `make` and Docker Desktop using your normal platform package manager. Install the pinned quality tools with:
+
+```sh
+go install github.com/golangci/golangci-lint/v2/cmd/golangci-lint@v2.16.0
+go install github.com/gitleaks/gitleaks/v8@v8.30.1
+```
+
+Add `$(go env GOPATH)/bin` to `PATH`, then check versions with `go version`, `golangci-lint version`, and `gitleaks version`. The repository pins the Go toolchain in `.tool-versions` and `go.mod`.
+
+## Configure and run
+
+```sh
+cp .env.example .env
+set -a && . ./.env && set +a
+go run ./cmd/identity-service
+```
+
+The server listens on `HTTP_ADDR` (default `:8080`). Do not put real credentials in `.env.example`; `.env` is ignored by Git.
+
+## Endpoints
+
+- `GET /health`: process health
+- `GET /ready`: process-only readiness; dependency checks will be added when database/cache connections are implemented.
+- `GET /metrics`: Prometheus text format
+
+## Quality commands
+
+```sh
+make fmt
+make fmt-check
+make lint
+make typecheck
+make test
+make test-integration
+make build
+make scan
+make check
+make hooks
+```
+
+`make hooks` installs the repository's hooks. Do not bypass them with `--no-verify`.
+
+## Container
+
+```sh
+docker build -t identity-service:local .
+docker run --rm -p 8080:8080 -e HTTP_ADDR=:8080 identity-service:local
+```
+
+## Architecture boundaries
+
+This is an independent service repository. The service owns its identity data and will use its own PostgreSQL database. Other services must use its API or events, never its tables. Provider integrations must go through service-owned ports and adapters; domain code must not import vendor SDKs.
+
+Repository: <https://github.com/project-symphony-suite/identity-service>

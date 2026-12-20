@@ -1,0 +1,8 @@
+.git
+.githooks
+.env
+.env.*
+!.env.example
+bin
+coverage.out
+coverage.html
