@@ -5,13 +5,14 @@ Go service for identity and access. This scaffold provides process health, readi
 ## Requirements
 
 - Go 1.27.5 (see `.tool-versions`)
-- `make`, golangci-lint 2.16.0, and Gitleaks 8.30.1
+- `make`, golangci-lint 2.16.0, govulncheck 1.10.0, and Gitleaks 8.30.1
 - Docker for container builds
 
 Install Go 1.27.5 from the [official Go downloads](https://go.dev/dl/). Install `make` and Docker Desktop using your normal platform package manager. Install the pinned quality tools with:
 
 ```sh
 go install github.com/golangci/golangci-lint/v2/cmd/golangci-lint@v2.16.0
+go install golang.org/x/vuln/cmd/govulncheck@v1.10.0
 go install github.com/gitleaks/gitleaks/v8@v8.30.1
 ```
 

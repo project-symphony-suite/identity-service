@@ -25,6 +25,7 @@ build:
 	go build -o bin/identity-service ./cmd/identity-service
 
 scan:
+	govulncheck ./...
 	gitleaks dir . --no-banner
 
 check: fmt-check lint typecheck test build scan
