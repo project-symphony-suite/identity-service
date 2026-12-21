@@ -32,3 +32,15 @@ check: fmt-check lint typecheck test build scan
 
 hooks:
 	git config core.hooksPath .githooks
+
+DBMATE ?= dbmate
+IDENTITY_DATABASE_URL ?= postgres://identity:identity_local_only@localhost:5432/identity?sslmode=disable
+export DATABASE_URL := $(IDENTITY_DATABASE_URL)
+.PHONY: migrate migrate-status migrate-new
+migrate: ## Apply pending Identity PostgreSQL migrations
+	$(DBMATE) --migrations-dir db/migrations --no-dump-schema migrate
+migrate-status: ## Show Identity migration status
+	$(DBMATE) --migrations-dir db/migrations --no-dump-schema status
+migrate-new: ## Create a migration (usage: make migrate-new name=add_example)
+	@test -n "$(name)" || { echo 'usage: make migrate-new name=add_example'; exit 2; }
+	$(DBMATE) --migrations-dir db/migrations new $(name)
