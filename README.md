@@ -1,12 +1,13 @@
 # Identity Service
 
-Go identity service with registration, login, profile lookup, and operational endpoints. Phase 3 uses an in-memory repository so the HTTP and auth slice can run without infrastructure; data is lost on restart. PostgreSQL persistence and migration conventions belong to Phase 4.
+Go identity service with registration, login, profile lookup, and operational endpoints. The Phase 4 Identity schema migration and migration commands are present; the runtime still uses an in-memory repository, so account data is lost on restart until the PostgreSQL adapter is completed.
 
 ## Requirements
 
 - Go 1.27.5 (see `.tool-versions`)
 - `make`, golangci-lint 2.16.0, govulncheck 1.10.0, and Gitleaks 8.30.1
 - Docker for container builds
+- dbmate 2.39.0 for schema migrations
 
 Install Go 1.27.5 from the [official Go downloads](https://go.dev/dl/). Install `make` and Docker Desktop using your normal platform package manager. Install the pinned quality tools with:
 
@@ -14,6 +15,7 @@ Install Go 1.27.5 from the [official Go downloads](https://go.dev/dl/). Install 
 go install github.com/golangci/golangci-lint/v2/cmd/golangci-lint@v2.16.0
 go install golang.org/x/vuln/cmd/govulncheck@v1.10.0
 go install github.com/gitleaks/gitleaks/v8@v8.30.1
+go install github.com/amacneil/dbmate/v2@v2.39.0
 ```
 
 Add `$(go env GOPATH)/bin` to `PATH`, then check versions with `go version`, `golangci-lint version`, and `gitleaks version`. The repository pins the Go toolchain in `.tool-versions` and `go.mod`.
@@ -27,6 +29,8 @@ go run ./cmd/identity-service
 ```
 
 The server listens on `HTTP_ADDR` (default `:8080`). `JWT_SECRET` must be at least 32 characters and must be a fresh secret outside local development. Do not put real credentials in `.env.example`; `.env` is ignored by Git.
+
+After starting the platform PostgreSQL profile, apply or inspect the owned schema from this repository with `make migrate` or `make migrate-status`. `IDENTITY_DATABASE_URL` can override the local-only default. See the platform [migration standard](https://github.com/project-symphony-suite/project-symphony/blob/main/docs/DATABASE_MIGRATIONS.md) for rollout rules; service migrations do not create their database.
 
 ## Endpoints
 
