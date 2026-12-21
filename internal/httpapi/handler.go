@@ -1,34 +1,233 @@
 package httpapi
 
 import (
+	"context"
 	"crypto/rand"
+	"crypto/subtle"
 	"encoding/hex"
+	"encoding/json"
+	"errors"
 	"fmt"
+	"io"
 	"net/http"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/golang-jwt/jwt/v5"
+	"golang.org/x/crypto/argon2"
 )
 
-// NewHandler returns the service's basic operational endpoints.
+const maxBodyBytes = 8 << 10
+
+type User struct {
+	ID           string `json:"id"`
+	Email        string `json:"email"`
+	Name         string `json:"name"`
+	passwordHash []byte
+	passwordSalt []byte
+}
+
+// UserRepository is the persistence boundary. Phase 3 uses the in-memory adapter;
+// the PostgreSQL adapter is added with the Phase 4 schema and migration conventions.
+type UserRepository interface {
+	Create(email, name, password string) (User, error)
+	ByEmail(email string) (User, bool)
+	ByID(id string) (User, bool)
+}
+
+type memoryUsers struct {
+	mu      sync.RWMutex
+	byEmail map[string]User
+	byID    map[string]User
+}
+
+func newMemoryUsers() *memoryUsers {
+	return &memoryUsers{byEmail: map[string]User{}, byID: map[string]User{}}
+}
+
+// NewMemoryRepository returns the Phase 3 development adapter.
+func NewMemoryRepository() UserRepository { return newMemoryUsers() }
+func (s *memoryUsers) Create(email, name, password string) (User, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if _, ok := s.byEmail[email]; ok {
+		return User{}, errors.New("email exists")
+	}
+	var id [16]byte
+	var salt [16]byte
+	if _, err := rand.Read(id[:]); err != nil {
+		return User{}, err
+	}
+	if _, err := rand.Read(salt[:]); err != nil {
+		return User{}, err
+	}
+	u := User{ID: hex.EncodeToString(id[:]), Email: email, Name: name, passwordSalt: salt[:]}
+	u.passwordHash = argon2.IDKey([]byte(password), salt[:], 1, 64*1024, 4, 32)
+	s.byEmail[email], s.byID[u.ID] = u, u
+	return u, nil
+}
+func (s *memoryUsers) ByEmail(email string) (User, bool) {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	u, ok := s.byEmail[email]
+	return u, ok
+}
+func (s *memoryUsers) ByID(id string) (User, bool) {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	u, ok := s.byID[id]
+	return u, ok
+}
+
+type api struct {
+	users      UserRepository
+	signingKey []byte
+}
+type userContextKey struct{}
+
+func contextWithUser(r *http.Request, id string) context.Context {
+	return context.WithValue(r.Context(), userContextKey{}, id)
+}
+func userID(r *http.Request) string { id, _ := r.Context().Value(userContextKey{}).(string); return id }
+
+// NewHandler preserves the operational-only handler for tests and local health checks.
 func NewHandler() http.Handler {
+	return NewIdentityHandler(newMemoryUsers(), []byte("local-test-signing-key-32-bytes!!"))
+}
+
+// NewIdentityHandler wires the identity use cases to a user repository and JWT key.
+func NewIdentityHandler(users UserRepository, signingKey []byte) http.Handler {
+	a := &api{users: users, signingKey: append([]byte(nil), signingKey...)}
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /health", statusHandler)
 	mux.HandleFunc("GET /ready", statusHandler)
 	mux.HandleFunc("GET /metrics", metricsHandler)
+	mux.HandleFunc("POST /v1/auth/register", a.register)
+	mux.HandleFunc("POST /v1/auth/login", a.login)
+	mux.Handle("GET /v1/users/me", a.authenticate(http.HandlerFunc(a.profile)))
 	return requestIDMiddleware(mux)
 }
 
+func (a *api) register(w http.ResponseWriter, r *http.Request) {
+	var in struct {
+		Email    string `json:"email"`
+		Name     string `json:"name"`
+		Password string `json:"password"`
+	}
+	if !decode(w, r, &in) {
+		return
+	}
+	in.Email = strings.ToLower(strings.TrimSpace(in.Email))
+	in.Name = strings.TrimSpace(in.Name)
+	if !strings.Contains(in.Email, "@") || len(in.Email) > 254 || len(in.Name) < 1 || len(in.Name) > 100 || len(in.Password) < 12 || len(in.Password) > 128 {
+		writeError(w, http.StatusBadRequest, "invalid registration fields")
+		return
+	}
+	u, err := a.users.Create(in.Email, in.Name, in.Password)
+	if err != nil {
+		if err.Error() == "email exists" {
+			writeError(w, http.StatusConflict, "email already registered")
+		} else {
+			writeError(w, http.StatusInternalServerError, "unable to register user")
+		}
+		return
+	}
+	writeJSON(w, http.StatusCreated, map[string]any{"id": u.ID, "email": u.Email, "name": u.Name})
+}
+
+func (a *api) login(w http.ResponseWriter, r *http.Request) {
+	var in struct {
+		Email    string `json:"email"`
+		Password string `json:"password"`
+	}
+	if !decode(w, r, &in) {
+		return
+	}
+	u, ok := a.users.ByEmail(strings.ToLower(strings.TrimSpace(in.Email)))
+	if !ok || len(in.Password) > 128 {
+		writeError(w, http.StatusUnauthorized, "invalid credentials")
+		return
+	}
+	got := argon2.IDKey([]byte(in.Password), u.passwordSalt, 1, 64*1024, 4, 32)
+	if subtle.ConstantTimeCompare(got, u.passwordHash) != 1 {
+		writeError(w, http.StatusUnauthorized, "invalid credentials")
+		return
+	}
+	now := time.Now()
+	token := jwt.NewWithClaims(jwt.SigningMethodHS256, jwt.RegisteredClaims{Subject: u.ID, IssuedAt: jwt.NewNumericDate(now), ExpiresAt: jwt.NewNumericDate(now.Add(15 * time.Minute)), Issuer: "identity-service"})
+	signed, err := token.SignedString(a.signingKey)
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, "unable to issue token")
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"access_token": signed, "token_type": "Bearer", "expires_in": 900})
+}
+
+func (a *api) authenticate(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		header := strings.TrimSpace(strings.TrimPrefix(r.Header.Get("Authorization"), "Bearer "))
+		if header == "" {
+			writeError(w, http.StatusUnauthorized, "authentication required")
+			return
+		}
+		token, err := jwt.ParseWithClaims(header, &jwt.RegisteredClaims{}, func(t *jwt.Token) (any, error) {
+			if t.Method != jwt.SigningMethodHS256 {
+				return nil, errors.New("unexpected signing algorithm")
+			}
+			return a.signingKey, nil
+		}, jwt.WithIssuer("identity-service"))
+		claims, ok := token.Claims.(*jwt.RegisteredClaims)
+		if err != nil || !ok || !token.Valid {
+			writeError(w, http.StatusUnauthorized, "invalid token")
+			return
+		}
+		next.ServeHTTP(w, r.WithContext(contextWithUser(r, claims.Subject)))
+	})
+}
+
+func (a *api) profile(w http.ResponseWriter, r *http.Request) {
+	u, ok := a.users.ByID(userID(r))
+	if !ok {
+		writeError(w, http.StatusNotFound, "user not found")
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"id": u.ID, "email": u.Email, "name": u.Name})
+}
+
+func decode(w http.ResponseWriter, r *http.Request, dst any) bool {
+	r.Body = http.MaxBytesReader(w, r.Body, maxBodyBytes)
+	dec := json.NewDecoder(r.Body)
+	dec.DisallowUnknownFields()
+	if err := dec.Decode(dst); err != nil {
+		writeError(w, http.StatusBadRequest, "invalid request body")
+		return false
+	}
+	if err := dec.Decode(new(any)); err != io.EOF {
+		writeError(w, http.StatusBadRequest, "request body must contain one JSON object")
+		return false
+	}
+	return true
+}
+func writeError(w http.ResponseWriter, status int, message string) {
+	writeJSON(w, status, map[string]string{"error": message})
+}
+func writeJSON(w http.ResponseWriter, status int, value any) {
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(status)
+	_ = json.NewEncoder(w).Encode(value)
+}
 func statusHandler(w http.ResponseWriter, _ *http.Request) {
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(http.StatusOK)
 	_, _ = w.Write([]byte(`{"status":"ok"}`))
 }
-
 func metricsHandler(w http.ResponseWriter, _ *http.Request) {
 	w.Header().Set("Content-Type", "text/plain; version=0.0.4; charset=utf-8")
 	_, _ = fmt.Fprintln(w, "# HELP identity_service_up Whether the identity service is running.")
 	_, _ = fmt.Fprintln(w, "# TYPE identity_service_up gauge")
 	_, _ = fmt.Fprintln(w, "identity_service_up 1")
 }
-
 func requestIDMiddleware(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		var id [16]byte

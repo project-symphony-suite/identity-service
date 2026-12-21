@@ -24,7 +24,7 @@ func main() {
 
 	server := &http.Server{
 		Addr:              cfg.HTTPAddr,
-		Handler:           requestLogging(logger, httpapi.NewHandler()),
+		Handler:           requestLogging(logger, httpapi.NewIdentityHandler(httpapi.NewMemoryRepository(), []byte(cfg.JWTSecret))),
 		ReadHeaderTimeout: 5 * time.Second,
 	}
 

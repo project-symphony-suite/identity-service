@@ -9,7 +9,8 @@ import (
 
 // Config contains the runtime settings for the identity service.
 type Config struct {
-	HTTPAddr string
+	HTTPAddr  string
+	JWTSecret string
 }
 
 // Load reads and validates runtime settings from the environment.
@@ -26,5 +27,9 @@ func Load() (Config, error) {
 	if err != nil || portNumber < 1 || portNumber > 65535 {
 		return Config{}, fmt.Errorf("invalid HTTP_ADDR %q: port must be between 1 and 65535", addr)
 	}
-	return Config{HTTPAddr: addr}, nil
+	secret := os.Getenv("JWT_SECRET")
+	if len(secret) < 32 {
+		return Config{}, fmt.Errorf("JWT_SECRET must contain at least 32 characters")
+	}
+	return Config{HTTPAddr: addr, JWTSecret: secret}, nil
 }

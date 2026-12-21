@@ -2,6 +2,7 @@ package httpapi
 
 import (
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -27,6 +28,52 @@ func TestOperationalEndpoints(t *testing.T) {
 				t.Fatalf("status body = %q, want %q", body["status"], "ok")
 			}
 		})
+	}
+}
+
+func TestRegisterLoginAndReadProfile(t *testing.T) {
+	handler := NewIdentityHandler(NewMemoryRepository(), []byte("test-signing-key-with-at-least-32-chars"))
+	register := httptest.NewRecorder()
+	handler.ServeHTTP(register, httptest.NewRequest(http.MethodPost, "/v1/auth/register", strings.NewReader(`{"email":"user@example.com","name":"Test User","password":"a-long-test-password"}`)))
+	if register.Code != http.StatusCreated {
+		t.Fatalf("register status = %d, body = %s", register.Code, register.Body.String())
+	}
+	login := httptest.NewRecorder()
+	handler.ServeHTTP(login, httptest.NewRequest(http.MethodPost, "/v1/auth/login", strings.NewReader(`{"email":"USER@example.com","password":"a-long-test-password"}`)))
+	if login.Code != http.StatusOK {
+		t.Fatalf("login status = %d, body = %s", login.Code, login.Body.String())
+	}
+	var tokens map[string]any
+	if err := json.Unmarshal(login.Body.Bytes(), &tokens); err != nil {
+		t.Fatal(err)
+	}
+	profileReq := httptest.NewRequest(http.MethodGet, "/v1/users/me", nil)
+	profileReq.Header.Set("Authorization", fmt.Sprintf("Bearer %v", tokens["access_token"]))
+	profile := httptest.NewRecorder()
+	handler.ServeHTTP(profile, profileReq)
+	if profile.Code != http.StatusOK || !strings.Contains(profile.Body.String(), "user@example.com") {
+		t.Fatalf("profile status = %d, body = %s", profile.Code, profile.Body.String())
+	}
+}
+
+func TestIdentityRejectsDuplicateAndUnauthenticatedProfile(t *testing.T) {
+	handler := NewIdentityHandler(NewMemoryRepository(), []byte("test-signing-key-with-at-least-32-chars"))
+	body := `{"email":"user@example.com","name":"Test User","password":"a-long-test-password"}`
+	for i := 0; i < 2; i++ {
+		response := httptest.NewRecorder()
+		handler.ServeHTTP(response, httptest.NewRequest(http.MethodPost, "/v1/auth/register", strings.NewReader(body)))
+		want := http.StatusCreated
+		if i == 1 {
+			want = http.StatusConflict
+		}
+		if response.Code != want {
+			t.Fatalf("register %d status = %d, want %d", i, response.Code, want)
+		}
+	}
+	response := httptest.NewRecorder()
+	handler.ServeHTTP(response, httptest.NewRequest(http.MethodGet, "/v1/users/me", nil))
+	if response.Code != http.StatusUnauthorized {
+		t.Fatalf("profile status = %d, want 401", response.Code)
 	}
 }
 
