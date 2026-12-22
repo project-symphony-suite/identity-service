@@ -21,7 +21,7 @@ func TestPostgresRepositoryPersistsRegistrationAndRejectsDuplicate(t *testing.T)
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer repository.Close()
+	t.Cleanup(repository.Close)
 	email := fmt.Sprintf("phase4-%d@example.test", time.Now().UnixNano())
 	t.Cleanup(func() {
 		cleanupCtx, cleanupCancel := context.WithTimeout(context.Background(), 3*time.Second)
