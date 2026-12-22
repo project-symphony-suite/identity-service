@@ -22,9 +22,25 @@ func main() {
 		os.Exit(1)
 	}
 
+	users := httpapi.NewMemoryRepository()
+	var closeRepository func()
+	if cfg.IdentityDatabaseURL != "" {
+		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		repository, err := httpapi.NewPostgresRepository(ctx, cfg.IdentityDatabaseURL)
+		cancel()
+		if err != nil {
+			logger.Error("connect identity database", "error", err)
+			os.Exit(1)
+		}
+		users = repository
+		closeRepository = repository.Close
+	}
+	if closeRepository != nil {
+		defer closeRepository()
+	}
 	server := &http.Server{
 		Addr:              cfg.HTTPAddr,
-		Handler:           requestLogging(logger, httpapi.NewIdentityHandler(httpapi.NewMemoryRepository(), []byte(cfg.JWTSecret))),
+		Handler:           requestLogging(logger, httpapi.NewIdentityHandler(users, []byte(cfg.JWTSecret))),
 		ReadHeaderTimeout: 5 * time.Second,
 	}
 

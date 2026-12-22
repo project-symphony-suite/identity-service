@@ -9,8 +9,9 @@ import (
 
 // Config contains the runtime settings for the identity service.
 type Config struct {
-	HTTPAddr  string
-	JWTSecret string
+	HTTPAddr            string
+	JWTSecret           string
+	IdentityDatabaseURL string
 }
 
 // Load reads and validates runtime settings from the environment.
@@ -31,5 +32,5 @@ func Load() (Config, error) {
 	if len(secret) < 32 {
 		return Config{}, fmt.Errorf("JWT_SECRET must contain at least 32 characters")
 	}
-	return Config{HTTPAddr: addr, JWTSecret: secret}, nil
+	return Config{HTTPAddr: addr, JWTSecret: secret, IdentityDatabaseURL: os.Getenv("IDENTITY_DATABASE_URL")}, nil
 }

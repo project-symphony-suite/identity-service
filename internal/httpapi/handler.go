@@ -20,6 +20,8 @@ import (
 
 const maxBodyBytes = 8 << 10
 
+var errEmailExists = errors.New("email exists")
+
 type User struct {
 	ID           string `json:"id"`
 	Email        string `json:"email"`
@@ -32,8 +34,9 @@ type User struct {
 // the PostgreSQL adapter is added with the Phase 4 schema and migration conventions.
 type UserRepository interface {
 	Create(email, name, password string) (User, error)
-	ByEmail(email string) (User, bool)
-	ByID(id string) (User, bool)
+	ByEmail(email string) (User, bool, error)
+	ByID(id string) (User, bool, error)
+	Ready() error
 }
 
 type memoryUsers struct {
@@ -52,7 +55,7 @@ func (s *memoryUsers) Create(email, name, password string) (User, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if _, ok := s.byEmail[email]; ok {
-		return User{}, errors.New("email exists")
+		return User{}, errEmailExists
 	}
 	var id [16]byte
 	var salt [16]byte
@@ -67,18 +70,19 @@ func (s *memoryUsers) Create(email, name, password string) (User, error) {
 	s.byEmail[email], s.byID[u.ID] = u, u
 	return u, nil
 }
-func (s *memoryUsers) ByEmail(email string) (User, bool) {
+func (s *memoryUsers) ByEmail(email string) (User, bool, error) {
 	s.mu.RLock()
 	defer s.mu.RUnlock()
 	u, ok := s.byEmail[email]
-	return u, ok
+	return u, ok, nil
 }
-func (s *memoryUsers) ByID(id string) (User, bool) {
+func (s *memoryUsers) ByID(id string) (User, bool, error) {
 	s.mu.RLock()
 	defer s.mu.RUnlock()
 	u, ok := s.byID[id]
-	return u, ok
+	return u, ok, nil
 }
+func (s *memoryUsers) Ready() error { return nil }
 
 type api struct {
 	users      UserRepository
@@ -101,7 +105,7 @@ func NewIdentityHandler(users UserRepository, signingKey []byte) http.Handler {
 	a := &api{users: users, signingKey: append([]byte(nil), signingKey...)}
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /health", statusHandler)
-	mux.HandleFunc("GET /ready", statusHandler)
+	mux.HandleFunc("GET /ready", a.ready)
 	mux.HandleFunc("GET /metrics", metricsHandler)
 	mux.HandleFunc("POST /v1/auth/register", a.register)
 	mux.HandleFunc("POST /v1/auth/login", a.login)
@@ -126,10 +130,10 @@ func (a *api) register(w http.ResponseWriter, r *http.Request) {
 	}
 	u, err := a.users.Create(in.Email, in.Name, in.Password)
 	if err != nil {
-		if err.Error() == "email exists" {
+		if errors.Is(err, errEmailExists) {
 			writeError(w, http.StatusConflict, "email already registered")
 		} else {
-			writeError(w, http.StatusInternalServerError, "unable to register user")
+			writeError(w, http.StatusServiceUnavailable, "identity store unavailable")
 		}
 		return
 	}
@@ -144,7 +148,11 @@ func (a *api) login(w http.ResponseWriter, r *http.Request) {
 	if !decode(w, r, &in) {
 		return
 	}
-	u, ok := a.users.ByEmail(strings.ToLower(strings.TrimSpace(in.Email)))
+	u, ok, err := a.users.ByEmail(strings.ToLower(strings.TrimSpace(in.Email)))
+	if err != nil {
+		writeError(w, http.StatusServiceUnavailable, "identity store unavailable")
+		return
+	}
 	if !ok || len(in.Password) > 128 {
 		writeError(w, http.StatusUnauthorized, "invalid credentials")
 		return
@@ -187,12 +195,24 @@ func (a *api) authenticate(next http.Handler) http.Handler {
 }
 
 func (a *api) profile(w http.ResponseWriter, r *http.Request) {
-	u, ok := a.users.ByID(userID(r))
+	u, ok, err := a.users.ByID(userID(r))
+	if err != nil {
+		writeError(w, http.StatusServiceUnavailable, "identity store unavailable")
+		return
+	}
 	if !ok {
 		writeError(w, http.StatusNotFound, "user not found")
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"id": u.ID, "email": u.Email, "name": u.Name})
+}
+
+func (a *api) ready(w http.ResponseWriter, _ *http.Request) {
+	if err := a.users.Ready(); err != nil {
+		writeError(w, http.StatusServiceUnavailable, "identity store unavailable")
+		return
+	}
+	statusHandler(w, nil)
 }
 
 func decode(w http.ResponseWriter, r *http.Request, dst any) bool {

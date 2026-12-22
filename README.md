@@ -1,6 +1,6 @@
 # Identity Service
 
-Go identity service with registration, login, profile lookup, and operational endpoints. The Phase 4 Identity schema migration and migration commands are present; the runtime still uses an in-memory repository, so account data is lost on restart until the PostgreSQL adapter is completed.
+Go identity service with registration, login, profile lookup, and operational endpoints. When `IDENTITY_DATABASE_URL` is configured, registration and profile lookup use the service-owned PostgreSQL database. With the variable omitted, the service uses an in-memory adapter for isolated development.
 
 ## Requirements
 
@@ -28,20 +28,20 @@ set -a && . ./.env && set +a
 go run ./cmd/identity-service
 ```
 
-The server listens on `HTTP_ADDR` (default `:8080`). `JWT_SECRET` must be at least 32 characters and must be a fresh secret outside local development. Do not put real credentials in `.env.example`; `.env` is ignored by Git.
+The server listens on `HTTP_ADDR` (default `:8080`). `JWT_SECRET` must be at least 32 characters and must be a fresh secret outside local development. The example PostgreSQL URL is local-only; use a secret manager for deployed credentials. `.env` is ignored by Git.
 
 After starting the platform PostgreSQL profile, apply or inspect the owned schema from this repository with `make migrate` or `make migrate-status`. `IDENTITY_DATABASE_URL` can override the local-only default. See the platform [migration standard](https://github.com/project-symphony-suite/project-symphony/blob/main/docs/DATABASE_MIGRATIONS.md) for rollout rules; service migrations do not create their database.
 
 ## Endpoints
 
 - `GET /health`: process health
-- `GET /ready`: process-only readiness; dependency checks will be added when database/cache connections are implemented.
+- `GET /ready`: process and configured PostgreSQL readiness.
 - `GET /metrics`: Prometheus text format
 - `POST /v1/auth/register`: JSON `{ "email", "name", "password" }`; passwords require 12–128 characters
 - `POST /v1/auth/login`: JSON `{ "email", "password" }`; returns a 15 minute HS256 access token
 - `GET /v1/users/me`: requires `Authorization: Bearer <access-token>`
 
-Request bodies are capped at 8 KiB, unknown JSON fields are rejected, passwords use Argon2id, and the service never logs request bodies or credentials. Refresh/logout and durable account persistence depend on later token lifecycle and database work.
+Request bodies are capped at 8 KiB, unknown JSON fields are rejected, passwords use Argon2id, and the service never logs request bodies or credentials. Password hashes are stored in `user_credentials`; duplicate email enforcement is backed by the database's unique index. Refresh/logout token lifecycle remains later work.
 
 ## Quality commands
 
@@ -59,6 +59,8 @@ make hooks
 ```
 
 `make hooks` installs the repository's hooks. Do not bypass them with `--no-verify`.
+
+`make test-integration` uses the local Identity database, inserts a uniquely named synthetic account, verifies duplicate registration and reads, then deletes the account.
 
 ## Container
 
