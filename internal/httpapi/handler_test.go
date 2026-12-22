@@ -77,6 +77,42 @@ func TestIdentityRejectsDuplicateAndUnauthenticatedProfile(t *testing.T) {
 	}
 }
 
+func TestRefreshRotatesAndLogoutRevokesToken(t *testing.T) {
+	handler := NewIdentityHandler(NewMemoryRepository(), []byte("test-signing-key-with-at-least-32-chars"))
+	post := func(path, body string) *httptest.ResponseRecorder {
+		response := httptest.NewRecorder()
+		handler.ServeHTTP(response, httptest.NewRequest(http.MethodPost, path, strings.NewReader(body)))
+		return response
+	}
+	if response := post("/v1/auth/register", `{"email":"refresh@example.test","name":"Synthetic User","password":"a-long-test-password"}`); response.Code != http.StatusCreated {
+		t.Fatalf("register = %d", response.Code)
+	}
+	login := post("/v1/auth/login", `{"email":"refresh@example.test","password":"a-long-test-password"}`)
+	var tokens map[string]any
+	if login.Code != http.StatusOK || json.Unmarshal(login.Body.Bytes(), &tokens) != nil {
+		t.Fatalf("login = %d, %s", login.Code, login.Body.String())
+	}
+	oldToken := fmt.Sprint(tokens["refresh_token"])
+	refresh := post("/v1/auth/refresh", fmt.Sprintf(`{"refresh_token":"%s"}`, oldToken))
+	if refresh.Code != http.StatusOK {
+		t.Fatalf("refresh = %d, %s", refresh.Code, refresh.Body.String())
+	}
+	if replay := post("/v1/auth/refresh", fmt.Sprintf(`{"refresh_token":"%s"}`, oldToken)); replay.Code != http.StatusUnauthorized {
+		t.Fatalf("replay = %d, want 401", replay.Code)
+	}
+	if err := json.Unmarshal(refresh.Body.Bytes(), &tokens); err != nil {
+		t.Fatal(err)
+	}
+	newToken := fmt.Sprint(tokens["refresh_token"])
+	body := fmt.Sprintf(`{"refresh_token":"%s"}`, newToken)
+	if logout := post("/v1/auth/logout", body); logout.Code != http.StatusNoContent {
+		t.Fatalf("logout = %d, want 204", logout.Code)
+	}
+	if revoked := post("/v1/auth/refresh", body); revoked.Code != http.StatusUnauthorized {
+		t.Fatalf("revoked refresh = %d, want 401", revoked.Code)
+	}
+}
+
 func TestMetricsEndpoint(t *testing.T) {
 	req := httptest.NewRequest(http.MethodGet, "/metrics", nil)
 	res := httptest.NewRecorder()

@@ -3,7 +3,9 @@ package httpapi
 import (
 	"context"
 	"crypto/rand"
+	"crypto/sha256"
 	"crypto/subtle"
+	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
@@ -37,16 +39,26 @@ type UserRepository interface {
 	ByEmail(email string) (User, bool, error)
 	ByID(id string) (User, bool, error)
 	Ready() error
+	IssueRefresh(userID, tokenHash string, expires time.Time) error
+	RotateRefresh(oldHash, newHash string, expires time.Time) (string, bool, error)
+	RevokeRefresh(tokenHash string) error
+}
+
+type refreshToken struct {
+	userID  string
+	expires time.Time
+	revoked bool
 }
 
 type memoryUsers struct {
 	mu      sync.RWMutex
 	byEmail map[string]User
 	byID    map[string]User
+	refresh map[string]refreshToken
 }
 
 func newMemoryUsers() *memoryUsers {
-	return &memoryUsers{byEmail: map[string]User{}, byID: map[string]User{}}
+	return &memoryUsers{byEmail: map[string]User{}, byID: map[string]User{}, refresh: map[string]refreshToken{}}
 }
 
 // NewMemoryRepository returns the Phase 3 development adapter.
@@ -83,6 +95,33 @@ func (s *memoryUsers) ByID(id string) (User, bool, error) {
 	return u, ok, nil
 }
 func (s *memoryUsers) Ready() error { return nil }
+func (s *memoryUsers) IssueRefresh(userID, tokenHash string, expires time.Time) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.refresh[tokenHash] = refreshToken{userID: userID, expires: expires}
+	return nil
+}
+func (s *memoryUsers) RotateRefresh(oldHash, newHash string, expires time.Time) (string, bool, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	token, ok := s.refresh[oldHash]
+	if !ok || token.revoked || !token.expires.After(time.Now()) {
+		return "", false, nil
+	}
+	token.revoked = true
+	s.refresh[oldHash] = token
+	s.refresh[newHash] = refreshToken{userID: token.userID, expires: expires}
+	return token.userID, true, nil
+}
+func (s *memoryUsers) RevokeRefresh(tokenHash string) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if token, ok := s.refresh[tokenHash]; ok {
+		token.revoked = true
+		s.refresh[tokenHash] = token
+	}
+	return nil
+}
 
 type api struct {
 	users      UserRepository
@@ -109,6 +148,8 @@ func NewIdentityHandler(users UserRepository, signingKey []byte) http.Handler {
 	mux.HandleFunc("GET /metrics", metricsHandler)
 	mux.HandleFunc("POST /v1/auth/register", a.register)
 	mux.HandleFunc("POST /v1/auth/login", a.login)
+	mux.HandleFunc("POST /v1/auth/refresh", a.refresh)
+	mux.HandleFunc("POST /v1/auth/logout", a.logout)
 	mux.Handle("GET /v1/users/me", a.authenticate(http.HandlerFunc(a.profile)))
 	return requestIDMiddleware(mux)
 }
@@ -162,14 +203,86 @@ func (a *api) login(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusUnauthorized, "invalid credentials")
 		return
 	}
+	refresh, hash, err := newRefreshToken()
+	if err == nil {
+		err = a.users.IssueRefresh(u.ID, hash, time.Now().Add(30*24*time.Hour))
+	}
+	if err != nil {
+		writeError(w, http.StatusServiceUnavailable, "identity store unavailable")
+		return
+	}
+	a.writeTokens(w, u.ID, refresh)
+}
+
+func newRefreshToken() (string, string, error) {
+	var raw [32]byte
+	if _, err := rand.Read(raw[:]); err != nil {
+		return "", "", err
+	}
+	token := base64.RawURLEncoding.EncodeToString(raw[:])
+	return token, hashRefreshToken(token), nil
+}
+
+func hashRefreshToken(token string) string {
+	digest := sha256.Sum256([]byte(token))
+	return hex.EncodeToString(digest[:])
+}
+
+func (a *api) writeTokens(w http.ResponseWriter, userID, refresh string) {
 	now := time.Now()
-	token := jwt.NewWithClaims(jwt.SigningMethodHS256, jwt.RegisteredClaims{Subject: u.ID, IssuedAt: jwt.NewNumericDate(now), ExpiresAt: jwt.NewNumericDate(now.Add(15 * time.Minute)), Issuer: "identity-service"})
+	token := jwt.NewWithClaims(jwt.SigningMethodHS256, jwt.RegisteredClaims{Subject: userID, IssuedAt: jwt.NewNumericDate(now), ExpiresAt: jwt.NewNumericDate(now.Add(15 * time.Minute)), Issuer: "identity-service"})
 	signed, err := token.SignedString(a.signingKey)
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, "unable to issue token")
 		return
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"access_token": signed, "token_type": "Bearer", "expires_in": 900})
+	writeJSON(w, http.StatusOK, map[string]any{"access_token": signed, "refresh_token": refresh, "token_type": "Bearer", "expires_in": 900})
+}
+
+func (a *api) refresh(w http.ResponseWriter, r *http.Request) {
+	var in struct {
+		RefreshToken string `json:"refresh_token"`
+	}
+	if !decode(w, r, &in) {
+		return
+	}
+	if len(in.RefreshToken) != 43 {
+		writeError(w, http.StatusUnauthorized, "invalid refresh token")
+		return
+	}
+	token, hash, err := newRefreshToken()
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, "unable to issue token")
+		return
+	}
+	userID, valid, err := a.users.RotateRefresh(hashRefreshToken(in.RefreshToken), hash, time.Now().Add(30*24*time.Hour))
+	if err != nil {
+		writeError(w, http.StatusServiceUnavailable, "identity store unavailable")
+		return
+	}
+	if !valid {
+		writeError(w, http.StatusUnauthorized, "invalid refresh token")
+		return
+	}
+	a.writeTokens(w, userID, token)
+}
+
+func (a *api) logout(w http.ResponseWriter, r *http.Request) {
+	var in struct {
+		RefreshToken string `json:"refresh_token"`
+	}
+	if !decode(w, r, &in) {
+		return
+	}
+	if len(in.RefreshToken) != 43 {
+		writeError(w, http.StatusBadRequest, "invalid refresh token")
+		return
+	}
+	if err := a.users.RevokeRefresh(hashRefreshToken(in.RefreshToken)); err != nil {
+		writeError(w, http.StatusServiceUnavailable, "identity store unavailable")
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
 }
 
 func (a *api) authenticate(next http.Handler) http.Handler {
@@ -185,8 +298,12 @@ func (a *api) authenticate(next http.Handler) http.Handler {
 			}
 			return a.signingKey, nil
 		}, jwt.WithIssuer("identity-service"))
+		if err != nil || token == nil || !token.Valid {
+			writeError(w, http.StatusUnauthorized, "invalid token")
+			return
+		}
 		claims, ok := token.Claims.(*jwt.RegisteredClaims)
-		if err != nil || !ok || !token.Valid {
+		if !ok {
 			writeError(w, http.StatusUnauthorized, "invalid token")
 			return
 		}

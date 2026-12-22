@@ -44,4 +44,21 @@ func TestPostgresRepositoryPersistsRegistrationAndRejectsDuplicate(t *testing.T)
 	if err != nil || !found || byID.Email != email {
 		t.Fatalf("ByID() = (%+v, %t, %v), want created user", byID, found, err)
 	}
+	firstHash := hashRefreshToken("synthetic-first-" + email)
+	nextHash := hashRefreshToken("synthetic-next-" + email)
+	if err := repository.IssueRefresh(created.ID, firstHash, time.Now().Add(time.Hour)); err != nil {
+		t.Fatal(err)
+	}
+	if userID, valid, err := repository.RotateRefresh(firstHash, nextHash, time.Now().Add(time.Hour)); err != nil || !valid || userID != created.ID {
+		t.Fatalf("RotateRefresh() = %q, %t, %v", userID, valid, err)
+	}
+	if _, valid, err := repository.RotateRefresh(firstHash, hashRefreshToken("replay"), time.Now().Add(time.Hour)); err != nil || valid {
+		t.Fatalf("replayed token = %t, %v, want rejected", valid, err)
+	}
+	if err := repository.RevokeRefresh(nextHash); err != nil {
+		t.Fatal(err)
+	}
+	if _, valid, err := repository.RotateRefresh(nextHash, hashRefreshToken("revoked"), time.Now().Add(time.Hour)); err != nil || valid {
+		t.Fatalf("revoked token = %t, %v, want rejected", valid, err)
+	}
 }

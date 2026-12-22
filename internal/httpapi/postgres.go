@@ -40,6 +40,62 @@ func (s *PostgresRepository) Ready() error {
 	return s.pool.Ping(ctx)
 }
 
+func (s *PostgresRepository) IssueRefresh(userID, tokenHash string, expires time.Time) error {
+	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+	defer cancel()
+	_, err := s.pool.Exec(ctx,
+		"INSERT INTO refresh_tokens (user_id, token_hash, expires_at) VALUES ($1, $2, $3)",
+		userID, tokenHash, expires,
+	)
+	return err
+}
+
+func (s *PostgresRepository) RotateRefresh(oldHash, newHash string, expires time.Time) (string, bool, error) {
+	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+	defer cancel()
+	tx, err := s.pool.BeginTx(ctx, pgx.TxOptions{})
+	if err != nil {
+		return "", false, err
+	}
+	defer func() { _ = tx.Rollback(ctx) }()
+	var tokenID, userID string
+	err = tx.QueryRow(ctx, `
+		SELECT t.id::text, t.user_id::text FROM refresh_tokens t
+		JOIN users u ON u.id = t.user_id
+		WHERE t.token_hash = $1 AND t.revoked_at IS NULL AND t.expires_at > now()
+		  AND u.status = 'ACTIVE' FOR UPDATE OF t`, oldHash).Scan(&tokenID, &userID)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return "", false, nil
+	}
+	if err != nil {
+		return "", false, err
+	}
+	var replacementID string
+	err = tx.QueryRow(ctx,
+		"INSERT INTO refresh_tokens (user_id, token_hash, expires_at) VALUES ($1, $2, $3) RETURNING id::text",
+		userID, newHash, expires,
+	).Scan(&replacementID)
+	if err != nil {
+		return "", false, err
+	}
+	if _, err = tx.Exec(ctx, "UPDATE refresh_tokens SET revoked_at = now(), replaced_by = $2 WHERE id = $1",
+		tokenID, replacementID); err != nil {
+		return "", false, err
+	}
+	if err = tx.Commit(ctx); err != nil {
+		return "", false, err
+	}
+	return userID, true, nil
+}
+
+func (s *PostgresRepository) RevokeRefresh(tokenHash string) error {
+	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+	defer cancel()
+	_, err := s.pool.Exec(ctx,
+		"UPDATE refresh_tokens SET revoked_at = now() WHERE token_hash = $1 AND revoked_at IS NULL", tokenHash)
+	return err
+}
+
 func (s *PostgresRepository) Create(email, name, password string) (User, error) {
 	var salt [16]byte
 	if _, err := rand.Read(salt[:]); err != nil {

@@ -38,10 +38,12 @@ After starting the platform PostgreSQL profile, apply or inspect the owned schem
 - `GET /ready`: process and configured PostgreSQL readiness.
 - `GET /metrics`: Prometheus text format
 - `POST /v1/auth/register`: JSON `{ "email", "name", "password" }`; passwords require 12–128 characters
-- `POST /v1/auth/login`: JSON `{ "email", "password" }`; returns a 15 minute HS256 access token
+- `POST /v1/auth/login`: JSON `{ "email", "password" }`; returns a 15 minute HS256 access token and a refresh token
+- `POST /v1/auth/refresh`: JSON `{ "refresh_token" }`; rotates the one-use refresh token and returns a new token pair
+- `POST /v1/auth/logout`: JSON `{ "refresh_token" }`; revokes the refresh token
 - `GET /v1/users/me`: requires `Authorization: Bearer <access-token>`
 
-Request bodies are capped at 8 KiB, unknown JSON fields are rejected, passwords use Argon2id, and the service never logs request bodies or credentials. Password hashes are stored in `user_credentials`; duplicate email enforcement is backed by the database's unique index. Refresh/logout token lifecycle remains later work.
+Request bodies are capped at 8 KiB, unknown JSON fields are rejected, passwords use Argon2id, and the service never logs request bodies or credentials. Password hashes are stored in `user_credentials`; duplicate email enforcement is backed by the database's unique index. Refresh tokens are random, expire after 30 days, and are stored only as SHA-256 hashes. Rotation and revocation use PostgreSQL transactions. Logout revokes the refresh token; an already issued access token remains valid until its 15 minute expiry.
 
 ## Quality commands
 
