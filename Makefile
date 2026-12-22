@@ -44,3 +44,10 @@ migrate-status: ## Show Identity migration status
 migrate-new: ## Create a migration (usage: make migrate-new name=add_example)
 	@test -n "$(name)" || { echo 'usage: make migrate-new name=add_example'; exit 2; }
 	$(DBMATE) --migrations-dir db/migrations new $(name)
+
+.PHONY: scan-image
+scan-image:
+	docker build --tag identity-service:quality .
+	@set -eu; archive=$$(mktemp); trap 'rm -f "$$archive"' EXIT; \
+	  docker save identity-service:quality > "$$archive"; \
+	  docker run --rm -v "$$archive:/image.tar:ro" aquasec/trivy:0.69.3 image --input /image.tar --scanners vuln --severity HIGH,CRITICAL --exit-code 1

@@ -14,7 +14,7 @@ Install Go 1.27.5 from the [official Go downloads](https://go.dev/dl/). Install 
 ```sh
 go install github.com/golangci/golangci-lint/v2/cmd/golangci-lint@v2.16.0
 go install golang.org/x/vuln/cmd/govulncheck@v1.10.0
-go install github.com/gitleaks/gitleaks/v8@v8.30.1
+go install github.com/zricethezav/gitleaks/v8@v8.30.1
 go install github.com/amacneil/dbmate/v2@v2.39.0
 ```
 
@@ -76,3 +76,15 @@ docker run --rm -p 8080:8080 -e HTTP_ADDR=:8080 -e JWT_SECRET='replace-with-a-ra
 This is an independent service repository. The service owns its identity data and will use its own PostgreSQL database. Other services must use its API or events, never its tables. Provider integrations must go through service-owned ports and adapters; domain code must not import vendor SDKs.
 
 Repository: <https://github.com/project-symphony-suite/identity-service>
+
+## Pull request quality
+
+The **Required quality** job runs on pull requests and merge queue updates. It starts a disposable PostgreSQL instance and applies the migrations with `make migrate migrate-status`. Reproduce the checks with that dependency running:
+
+```sh
+make check test-integration
+gitleaks git --redact --no-banner .
+make scan-image
+```
+
+Use a full Git checkout for history scanning. Docker pulls Trivy 0.69.3 automatically. The image scan rejects high and critical vulnerabilities, including those without a fix. A failed tool installation, unavailable database, or failed scan blocks the job.
