@@ -50,4 +50,4 @@ scan-image:
 	docker build --tag identity-service:quality .
 	@set -eu; archive=$$(mktemp); trap 'rm -f "$$archive"' EXIT; \
 	  docker save identity-service:quality > "$$archive"; \
-	  docker run --rm -v "$$archive:/image.tar:ro" aquasec/trivy:0.69.3 image --input /image.tar --scanners vuln --severity HIGH,CRITICAL --exit-code 1
+	  docker run --rm -v symphony-trivy-db:/root/.cache/trivy -v "$$archive:/image.tar:ro" aquasec/trivy:0.69.3 image --timeout 15m --input /image.tar --scanners vuln --severity HIGH,CRITICAL --exit-code 1

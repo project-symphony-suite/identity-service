@@ -87,4 +87,4 @@ gitleaks git --redact --no-banner .
 make scan-image
 ```
 
-Use a full Git checkout for history scanning. Docker pulls Trivy 0.69.3 automatically. The image scan rejects high and critical vulnerabilities, including those without a fix. A failed tool installation, unavailable database, or failed scan blocks the job.
+Use a full Git checkout for history scanning. Docker pulls Trivy 0.69.3 automatically. Trivy caches its vulnerability database in the local Docker volume `symphony-trivy-db` and has a 15-minute timeout. The image scan rejects high and critical vulnerabilities, including those without a fix. A failed tool installation, unavailable database, or failed scan blocks the job.
