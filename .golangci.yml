@@ -1,0 +1,7 @@
+version: "2"
+linters:
+  enable: [staticcheck, errcheck, contextcheck, noctx, nilerr, nilnesserr, bodyclose, durationcheck]
+  settings:
+    errcheck:
+      check-blank: true
+      check-type-assertions: true

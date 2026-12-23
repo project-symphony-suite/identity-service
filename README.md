@@ -88,3 +88,7 @@ make scan-image
 ```
 
 Use a full Git checkout for history scanning. Docker pulls Trivy 0.69.3 automatically. Trivy caches its vulnerability database in the local Docker volume `symphony-trivy-db` and has a 15-minute timeout. The image scan rejects high and critical vulnerabilities, including those without a fix. A failed tool installation, unavailable database, or failed scan blocks the job.
+
+## Runtime safety checks
+
+Install NilAway with `go install go.uber.org/nilaway/cmd/nilaway@v0.0.0-20261223161700-00f5cfdb2c05`. Run `make check test-integration` for Staticcheck, context propagation, error handling, nil analysis, race and goroutine leak detection. Integration tests require 80% statement and instrumented line coverage. Go coverage profiles report statement blocks and do not measure branch coverage.

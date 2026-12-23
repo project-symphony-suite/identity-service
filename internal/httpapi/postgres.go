@@ -5,6 +5,7 @@ import (
 	"crypto/rand"
 	"encoding/base64"
 	"errors"
+	"log/slog"
 	"time"
 
 	"github.com/jackc/pgx/v5"
@@ -57,7 +58,11 @@ func (s *PostgresRepository) RotateRefresh(oldHash, newHash string, expires time
 	if err != nil {
 		return "", false, err
 	}
-	defer func() { _ = tx.Rollback(ctx) }()
+	defer func() {
+		if err := tx.Rollback(ctx); err != nil && !errors.Is(err, pgx.ErrTxClosed) {
+			slog.Error("rollback failed", "error", err)
+		}
+	}()
 	var tokenID, userID string
 	err = tx.QueryRow(ctx, `
 		SELECT t.id::text, t.user_id::text FROM refresh_tokens t
@@ -109,7 +114,11 @@ func (s *PostgresRepository) Create(email, name, password string) (User, error) 
 	if err != nil {
 		return User{}, err
 	}
-	defer func() { _ = tx.Rollback(ctx) }()
+	defer func() {
+		if err := tx.Rollback(ctx); err != nil && !errors.Is(err, pgx.ErrTxClosed) {
+			slog.Error("rollback failed", "error", err)
+		}
+	}()
 	var user User
 	err = tx.QueryRow(ctx,
 		"INSERT INTO users (email, display_name) VALUES ($1, $2) RETURNING id::text, email, display_name",
