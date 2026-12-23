@@ -7,6 +7,7 @@ toolchain go1.27.5
 require (
 	github.com/golang-jwt/jwt/v5 v5.3.1
 	github.com/jackc/pgx/v5 v5.9.2
+	go.uber.org/goleak v1.3.0
 	golang.org/x/crypto v0.62.0
 )
 

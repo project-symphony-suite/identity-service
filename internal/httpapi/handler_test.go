@@ -12,7 +12,7 @@ import (
 func TestOperationalEndpoints(t *testing.T) {
 	for _, path := range []string{"/health", "/ready"} {
 		t.Run(path, func(t *testing.T) {
-			req := httptest.NewRequest(http.MethodGet, path, nil)
+			req := httptest.NewRequestWithContext(t.Context(), http.MethodGet, path, nil)
 			res := httptest.NewRecorder()
 
 			NewHandler().ServeHTTP(res, req)
@@ -34,12 +34,12 @@ func TestOperationalEndpoints(t *testing.T) {
 func TestRegisterLoginAndReadProfile(t *testing.T) {
 	handler := NewIdentityHandler(NewMemoryRepository(), []byte("test-signing-key-with-at-least-32-chars"))
 	register := httptest.NewRecorder()
-	handler.ServeHTTP(register, httptest.NewRequest(http.MethodPost, "/v1/auth/register", strings.NewReader(`{"email":"user@example.com","name":"Test User","password":"a-long-test-password"}`)))
+	handler.ServeHTTP(register, httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/v1/auth/register", strings.NewReader(`{"email":"user@example.com","name":"Test User","password":"a-long-test-password"}`)))
 	if register.Code != http.StatusCreated {
 		t.Fatalf("register status = %d, body = %s", register.Code, register.Body.String())
 	}
 	login := httptest.NewRecorder()
-	handler.ServeHTTP(login, httptest.NewRequest(http.MethodPost, "/v1/auth/login", strings.NewReader(`{"email":"USER@example.com","password":"a-long-test-password"}`)))
+	handler.ServeHTTP(login, httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/v1/auth/login", strings.NewReader(`{"email":"USER@example.com","password":"a-long-test-password"}`)))
 	if login.Code != http.StatusOK {
 		t.Fatalf("login status = %d, body = %s", login.Code, login.Body.String())
 	}
@@ -47,7 +47,7 @@ func TestRegisterLoginAndReadProfile(t *testing.T) {
 	if err := json.Unmarshal(login.Body.Bytes(), &tokens); err != nil {
 		t.Fatal(err)
 	}
-	profileReq := httptest.NewRequest(http.MethodGet, "/v1/users/me", nil)
+	profileReq := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/v1/users/me", nil)
 	profileReq.Header.Set("Authorization", fmt.Sprintf("Bearer %v", tokens["access_token"]))
 	profile := httptest.NewRecorder()
 	handler.ServeHTTP(profile, profileReq)
@@ -61,7 +61,7 @@ func TestIdentityRejectsDuplicateAndUnauthenticatedProfile(t *testing.T) {
 	body := `{"email":"user@example.com","name":"Test User","password":"a-long-test-password"}`
 	for i := 0; i < 2; i++ {
 		response := httptest.NewRecorder()
-		handler.ServeHTTP(response, httptest.NewRequest(http.MethodPost, "/v1/auth/register", strings.NewReader(body)))
+		handler.ServeHTTP(response, httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/v1/auth/register", strings.NewReader(body)))
 		want := http.StatusCreated
 		if i == 1 {
 			want = http.StatusConflict
@@ -71,7 +71,7 @@ func TestIdentityRejectsDuplicateAndUnauthenticatedProfile(t *testing.T) {
 		}
 	}
 	response := httptest.NewRecorder()
-	handler.ServeHTTP(response, httptest.NewRequest(http.MethodGet, "/v1/users/me", nil))
+	handler.ServeHTTP(response, httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/v1/users/me", nil))
 	if response.Code != http.StatusUnauthorized {
 		t.Fatalf("profile status = %d, want 401", response.Code)
 	}
@@ -81,7 +81,7 @@ func TestRefreshRotatesAndLogoutRevokesToken(t *testing.T) {
 	handler := NewIdentityHandler(NewMemoryRepository(), []byte("test-signing-key-with-at-least-32-chars"))
 	post := func(path, body string) *httptest.ResponseRecorder {
 		response := httptest.NewRecorder()
-		handler.ServeHTTP(response, httptest.NewRequest(http.MethodPost, path, strings.NewReader(body)))
+		handler.ServeHTTP(response, httptest.NewRequestWithContext(t.Context(), http.MethodPost, path, strings.NewReader(body)))
 		return response
 	}
 	if response := post("/v1/auth/register", `{"email":"refresh@example.test","name":"Synthetic User","password":"a-long-test-password"}`); response.Code != http.StatusCreated {
@@ -114,7 +114,7 @@ func TestRefreshRotatesAndLogoutRevokesToken(t *testing.T) {
 }
 
 func TestMetricsEndpoint(t *testing.T) {
-	req := httptest.NewRequest(http.MethodGet, "/metrics", nil)
+	req := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/metrics", nil)
 	res := httptest.NewRecorder()
 
 	NewHandler().ServeHTTP(res, req)
@@ -128,7 +128,7 @@ func TestMetricsEndpoint(t *testing.T) {
 }
 
 func TestUnknownPathReturnsNotFound(t *testing.T) {
-	req := httptest.NewRequest(http.MethodGet, "/missing", nil)
+	req := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/missing", nil)
 	res := httptest.NewRecorder()
 
 	NewHandler().ServeHTTP(res, req)
@@ -139,7 +139,7 @@ func TestUnknownPathReturnsNotFound(t *testing.T) {
 }
 
 func TestUnsupportedMethodReturnsMethodNotAllowed(t *testing.T) {
-	req := httptest.NewRequest(http.MethodPost, "/health", nil)
+	req := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/health", nil)
 	res := httptest.NewRecorder()
 
 	NewHandler().ServeHTTP(res, req)
@@ -150,7 +150,7 @@ func TestUnsupportedMethodReturnsMethodNotAllowed(t *testing.T) {
 }
 
 func TestRequestIDIsGenerated(t *testing.T) {
-	req := httptest.NewRequest(http.MethodGet, "/health", nil)
+	req := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/health", nil)
 	res := httptest.NewRecorder()
 
 	NewHandler().ServeHTTP(res, req)

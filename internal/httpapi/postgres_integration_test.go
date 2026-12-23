@@ -22,11 +22,16 @@ func TestPostgresRepositoryPersistsRegistrationAndRejectsDuplicate(t *testing.T)
 		t.Fatal(err)
 	}
 	t.Cleanup(repository.Close)
+	if err := repository.Ready(); err != nil {
+		t.Fatal(err)
+	}
 	email := fmt.Sprintf("phase4-%d@example.test", time.Now().UnixNano())
 	t.Cleanup(func() {
 		cleanupCtx, cleanupCancel := context.WithTimeout(context.Background(), 3*time.Second)
 		defer cleanupCancel()
-		_, _ = repository.pool.Exec(cleanupCtx, "DELETE FROM users WHERE email=$1", email)
+		if _, err := repository.pool.Exec(cleanupCtx, "DELETE FROM users WHERE email=$1", email); err != nil {
+			t.Errorf("cleanup failed: %v", err)
+		}
 	})
 
 	created, err := repository.Create(email, "Synthetic Integration User", "phase4-test-password")

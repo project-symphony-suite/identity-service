@@ -11,6 +11,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log/slog"
 	"net/http"
 	"strings"
 	"sync"
@@ -129,10 +130,16 @@ type api struct {
 }
 type userContextKey struct{}
 
-func contextWithUser(r *http.Request, id string) context.Context {
-	return context.WithValue(r.Context(), userContextKey{}, id)
+func contextWithUser(ctx context.Context, id string) context.Context {
+	return context.WithValue(ctx, userContextKey{}, id)
 }
-func userID(r *http.Request) string { id, _ := r.Context().Value(userContextKey{}).(string); return id }
+func userID(r *http.Request) string {
+	id, ok := r.Context().Value(userContextKey{}).(string)
+	if !ok {
+		return ""
+	}
+	return id
+}
 
 // NewHandler preserves the operational-only handler for tests and local health checks.
 func NewHandler() http.Handler {
@@ -307,7 +314,7 @@ func (a *api) authenticate(next http.Handler) http.Handler {
 			writeError(w, http.StatusUnauthorized, "invalid token")
 			return
 		}
-		next.ServeHTTP(w, r.WithContext(contextWithUser(r, claims.Subject)))
+		next.ServeHTTP(w, r.WithContext(contextWithUser(r.Context(), claims.Subject)))
 	})
 }
 
@@ -352,18 +359,33 @@ func writeError(w http.ResponseWriter, status int, message string) {
 func writeJSON(w http.ResponseWriter, status int, value any) {
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(status)
-	_ = json.NewEncoder(w).Encode(value)
+	if err := json.NewEncoder(w).Encode(value); err != nil {
+		slog.Error("write response", "error", err)
+		return
+	}
 }
 func statusHandler(w http.ResponseWriter, _ *http.Request) {
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(http.StatusOK)
-	_, _ = w.Write([]byte(`{"status":"ok"}`))
+	if _, err := w.Write([]byte(`{"status":"ok"}`)); err != nil {
+		slog.Error("write response", "error", err)
+		return
+	}
 }
 func metricsHandler(w http.ResponseWriter, _ *http.Request) {
 	w.Header().Set("Content-Type", "text/plain; version=0.0.4; charset=utf-8")
-	_, _ = fmt.Fprintln(w, "# HELP identity_service_up Whether the identity service is running.")
-	_, _ = fmt.Fprintln(w, "# TYPE identity_service_up gauge")
-	_, _ = fmt.Fprintln(w, "identity_service_up 1")
+	if _, err := fmt.Fprintln(w, "# HELP identity_service_up Whether the identity service is running."); err != nil {
+		slog.Error("write response", "error", err)
+		return
+	}
+	if _, err := fmt.Fprintln(w, "# TYPE identity_service_up gauge"); err != nil {
+		slog.Error("write response", "error", err)
+		return
+	}
+	if _, err := fmt.Fprintln(w, "identity_service_up 1"); err != nil {
+		slog.Error("write response", "error", err)
+		return
+	}
 }
 func requestIDMiddleware(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
