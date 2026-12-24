@@ -159,3 +159,57 @@ func TestRequestIDIsGenerated(t *testing.T) {
 		t.Fatal("X-Request-ID header is empty")
 	}
 }
+
+func TestRegistrationPolicy(t *testing.T) {
+	handler := NewIdentityHandler(failedUsers{}, []byte("test-signing-key-with-at-least-32-chars"))
+	// Only a valid request reaches the failing repository.
+	check := func(email, name, password string, valid bool) {
+		t.Helper()
+		body, err := json.Marshal(map[string]string{"email": email, "name": name, "password": password})
+		if err != nil {
+			t.Fatal(err)
+		}
+		res := httptest.NewRecorder()
+		handler.ServeHTTP(res, httptest.NewRequestWithContext(t.Context(), "POST", "/v1/auth/register", strings.NewReader(string(body))))
+		want := http.StatusBadRequest
+		if valid {
+			want = http.StatusServiceUnavailable
+		}
+		if res.Code != want {
+			t.Fatalf("email %q name bytes %d password bytes %d: got %d want %d", email, len(name), len(password), res.Code, want)
+		}
+	}
+	const email = " A.b+tag@Sub-1.Example.test "
+	const password = "abcdefghijkl"
+	max := strings.Repeat("a", 64) + "@" + strings.Repeat("b.", 93) + "com"
+	check(max, "A", password, true)
+	for _, bad := range []string{"@", "a@@b", "a@b", ".a@x.test", "a..b@x.test", "a@-x.test", "a@x-.test", "a@x..test", "é@x.test", "A <a@x.test>", strings.Repeat("a", 65) + "@x.test", "a@" + strings.Repeat("x", 64) + ".test", max + "x"} {
+		check(bad, "A", password, false)
+	}
+	check(email, "  ", password, false)
+	for _, char := range []string{"a", "é", "😀"} {
+		check(email, " "+strings.Repeat(char, 100)+" ", strings.Repeat(char, 12), true)
+		check(email, char, strings.Repeat(char, 128), true)
+		check(email, strings.Repeat(char, 101), password, false)
+		check(email, char, strings.Repeat(char, 11), false)
+		check(email, char, strings.Repeat(char, 129), false)
+	}
+}
+
+func TestUnicodeRegistrationLogin(t *testing.T) {
+	handler := NewIdentityHandler(NewMemoryRepository(), []byte("test-signing-key-with-at-least-32-chars"))
+	password := strings.Repeat("😀", 128)
+	for _, tc := range []struct {
+		path, body string
+		status     int
+	}{
+		{"register", `{"email":" A.B+tag@Example.test ","name":" É ","password":"` + password + `"}`, 201},
+		{"login", `{"email":"a.b+tag@example.test","password":"` + password + `"}`, 200},
+	} {
+		res := httptest.NewRecorder()
+		handler.ServeHTTP(res, httptest.NewRequestWithContext(t.Context(), "POST", "/v1/auth/"+tc.path, strings.NewReader(tc.body)))
+		if res.Code != tc.status {
+			t.Fatalf("%s: %d", tc.path, res.Code)
+		}
+	}
+}

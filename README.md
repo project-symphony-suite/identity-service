@@ -92,3 +92,17 @@ Use a full Git checkout for history scanning. Docker pulls Trivy 0.69.3 automati
 ## Runtime safety checks
 
 Install NilAway with `go install go.uber.org/nilaway/cmd/nilaway@v0.0.0-20261223161700-00f5cfdb2c05`. Run `make check test-integration` for Staticcheck, context propagation, error handling, nil analysis, race and goroutine leak detection. Integration tests require 80% statement and instrumented line coverage. Go coverage profiles report statement blocks and do not measure branch coverage.
+
+## Registration policy
+
+Gateway and Identity trim surrounding Unicode whitespace from names and email
+addresses. Names must contain 1–100 Unicode code points after trimming.
+Passwords use 12–128 code points and are never trimmed or normalized. Login
+retains support for existing shorter passwords.
+
+Registration accepts ASCII dot-atom mailboxes with a dotted DNS domain.
+The local part allows letters, digits and standard atom punctuation, with
+single dots between atoms. It is limited to 64 characters. Each domain label
+allows 1–63 letters, digits or interior hyphens. The full address is limited
+to 254 characters. Identity lowercases the entire validated address for storage.
+Quoted addresses, display names and internationalized mailbox text are unsupported.
