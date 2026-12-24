@@ -13,9 +13,11 @@ import (
 	"io"
 	"log/slog"
 	"net/http"
+	"regexp"
 	"strings"
 	"sync"
 	"time"
+	"unicode/utf8"
 
 	"github.com/golang-jwt/jwt/v5"
 	"golang.org/x/crypto/argon2"
@@ -161,6 +163,13 @@ func NewIdentityHandler(users UserRepository, signingKey []byte) http.Handler {
 	return requestIDMiddleware(mux)
 }
 
+var mailbox = regexp.MustCompile("^[A-Za-z0-9!#$%&'*+/=?^_{|}~`-]+([.][A-Za-z0-9!#$%&'*+/=?^_{|}~`-]+)*@[A-Za-z0-9]([A-Za-z0-9-]{0,61}[A-Za-z0-9])?([.][A-Za-z0-9]([A-Za-z0-9-]{0,61}[A-Za-z0-9])?)+$")
+
+func validMailbox(email string) bool {
+	local, _, _ := strings.Cut(email, "@")
+	return len(email) <= 254 && len(local) <= 64 && mailbox.MatchString(email)
+}
+
 func (a *api) register(w http.ResponseWriter, r *http.Request) {
 	var in struct {
 		Email    string `json:"email"`
@@ -170,13 +179,14 @@ func (a *api) register(w http.ResponseWriter, r *http.Request) {
 	if !decode(w, r, &in) {
 		return
 	}
-	in.Email = strings.ToLower(strings.TrimSpace(in.Email))
+	in.Email = strings.TrimSpace(in.Email)
 	in.Name = strings.TrimSpace(in.Name)
-	if !strings.Contains(in.Email, "@") || len(in.Email) > 254 || len(in.Name) < 1 || len(in.Name) > 100 || len(in.Password) < 12 || len(in.Password) > 128 {
+	passwordLength := utf8.RuneCountInString(in.Password)
+	if !validMailbox(in.Email) || in.Name == "" || utf8.RuneCountInString(in.Name) > 100 || passwordLength < 12 || passwordLength > 128 {
 		writeError(w, http.StatusBadRequest, "invalid registration fields")
 		return
 	}
-	u, err := a.users.Create(in.Email, in.Name, in.Password)
+	u, err := a.users.Create(strings.ToLower(in.Email), in.Name, in.Password)
 	if err != nil {
 		if errors.Is(err, errEmailExists) {
 			writeError(w, http.StatusConflict, "email already registered")
@@ -201,7 +211,7 @@ func (a *api) login(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusServiceUnavailable, "identity store unavailable")
 		return
 	}
-	if !ok || len(in.Password) > 128 {
+	if !ok || utf8.RuneCountInString(in.Password) > 128 {
 		writeError(w, http.StatusUnauthorized, "invalid credentials")
 		return
 	}
