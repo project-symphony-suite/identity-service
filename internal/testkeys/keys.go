@@ -26,4 +26,6 @@ func Configure(t *testing.T) {
 	t.Setenv("JWT_PRIVATE_KEY", string(pem.EncodeToMemory(&pem.Block{Type: "EC PRIVATE KEY", Bytes: der})))
 	t.Setenv("JWT_KEY_ID", "test")
 	t.Setenv("DRIVER_USER_IDS", "")
+	t.Setenv("JWT_PREVIOUS_KEY_ID", "")
+	t.Setenv("JWT_PREVIOUS_PUBLIC_KEY", "")
 }

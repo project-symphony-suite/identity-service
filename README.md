@@ -106,3 +106,7 @@ single dots between atoms. It is limited to 64 characters. Each domain label
 allows 1–63 letters, digits or interior hyphens. The full address is limited
 to 254 characters. Identity lowercases the entire validated address for storage.
 Quoted addresses, display names and internationalized mailbox text are unsupported.
+
+## Signing key rotation
+
+Publish the new public key and unique key ID alongside the old one in each verifier’s trusted JWKS before changing signers. During the switch, set `JWT_PREVIOUS_KEY_ID` and `JWT_PREVIOUS_PUBLIC_KEY` (P-256 public PEM) on Identity, and replace the active private key and ID. Identity signs only with the active key. Remove both previous settings and the old JWKS entry 15 minutes after the last old token was issued. Restart processes to reload configuration. Remove compromised keys immediately.

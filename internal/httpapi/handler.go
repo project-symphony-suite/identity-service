@@ -12,7 +12,6 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
-	"math"
 	"net/http"
 	"regexp"
 	"strings"
@@ -249,8 +248,8 @@ func (a *api) writeTokens(w http.ResponseWriter, userID, refresh string) {
 		role = "driver"
 	}
 	token := jwt.NewWithClaims(jwt.SigningMethodES256, jwt.MapClaims{
-		"sub": userID, "role": role, "iat": now.Unix(), "exp": now.Add(15 * time.Minute).Unix(),
-		"iss": "identity-service", "aud": "symphony-api",
+		"sub": userID, "role": role, "iat": now.Unix(), "exp": now.Add(accessLifetime).Unix(),
+		"iss": accessIssuer, "aud": accessAudience,
 	})
 	token.Header["kid"] = a.signingKey.ID
 	signed, err := token.SignedString(a.signingKey.Key)
@@ -258,7 +257,7 @@ func (a *api) writeTokens(w http.ResponseWriter, userID, refresh string) {
 		writeError(w, http.StatusInternalServerError, "unable to issue token")
 		return
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"access_token": signed, "refresh_token": refresh, "token_type": "Bearer", "expires_in": 900})
+	writeJSON(w, http.StatusOK, map[string]any{"access_token": signed, "refresh_token": refresh, "token_type": "Bearer", "expires_in": int(accessLifetime / time.Second)})
 }
 
 func (a *api) refresh(w http.ResponseWriter, r *http.Request) {
@@ -307,6 +306,16 @@ func (a *api) logout(w http.ResponseWriter, r *http.Request) {
 	w.WriteHeader(http.StatusNoContent)
 }
 
+func (a *api) verificationKey(token *jwt.Token) (any, error) {
+	if a.signingKey.PreviousKey != nil && token.Header["kid"] == a.signingKey.PreviousID {
+		return a.signingKey.PreviousKey, nil
+	}
+	if token.Header["kid"] != a.signingKey.ID {
+		return nil, errors.New("unknown signing key")
+	}
+	return &a.signingKey.Key.PublicKey, nil
+}
+
 func (a *api) authenticate(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		header, bearer := strings.CutPrefix(r.Header.Get("Authorization"), "Bearer ")
@@ -314,17 +323,9 @@ func (a *api) authenticate(next http.Handler) http.Handler {
 			writeError(w, http.StatusUnauthorized, "authentication required")
 			return
 		}
-		claims := jwt.MapClaims{}
-		token, err := jwt.ParseWithClaims(header, claims, func(t *jwt.Token) (any, error) {
-			if t.Header["kid"] != a.signingKey.ID {
-				return nil, errors.New("unknown signing key")
-			}
-			return &a.signingKey.Key.PublicKey, nil
-		}, jwt.WithValidMethods([]string{"ES256"}), jwt.WithIssuer("identity-service"), jwt.WithAudience("symphony-api"), jwt.WithExpirationRequired(), jwt.WithIssuedAt())
-		sub, hasSubject := claims["sub"].(string)
-		issued, hasIssue := claims["iat"].(float64)
-		expires, hasExpiry := claims["exp"].(float64)
-		if err != nil || token == nil || !token.Valid || !hasSubject || !config.Subject.MatchString(sub) || claims["aud"] != "symphony-api" || !hasIssue || !hasExpiry || issued != math.Trunc(issued) || expires != math.Trunc(expires) || expires <= issued || expires-issued > 900 {
+		claims, err := verifyAccess(header, a.verificationKey)
+		subject, hasSubject := claims["sub"].(string)
+		if err != nil || !hasSubject || !config.Subject.MatchString(subject) {
 			writeError(w, http.StatusUnauthorized, "invalid token")
 			return
 		}
@@ -332,7 +333,7 @@ func (a *api) authenticate(next http.Handler) http.Handler {
 			writeError(w, http.StatusForbidden, "forbidden")
 			return
 		}
-		next.ServeHTTP(w, r.WithContext(contextWithUser(r.Context(), sub)))
+		next.ServeHTTP(w, r.WithContext(contextWithUser(r.Context(), subject)))
 	})
 }
 
