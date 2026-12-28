@@ -28,7 +28,7 @@ set -a && . ./.env && set +a
 go run ./cmd/identity-service
 ```
 
-The server listens on `HTTP_ADDR` (default `:8080`). `JWT_SECRET` must be at least 32 characters and must be a fresh secret outside local development. The example PostgreSQL URL is local-only; use a secret manager for deployed credentials. `.env` is ignored by Git.
+The server listens on `HTTP_ADDR` (default `:8080`). Provide a P-256 private PEM in `JWT_PRIVATE_KEY` and a unique `JWT_KEY_ID`. Only the operator can set `DRIVER_USER_IDS` to comma-separated canonical UUIDs. All other users receive guest access. Restart after changes. The example PostgreSQL URL is local-only; use a secret manager for deployed credentials. `.env` is ignored by Git.
 
 After starting the platform PostgreSQL profile, apply or inspect the owned schema from this repository with `make migrate` or `make migrate-status`. `IDENTITY_DATABASE_URL` can override the local-only default. See the platform [migration standard](https://github.com/project-symphony-suite/project-symphony/blob/main/docs/DATABASE_MIGRATIONS.md) for rollout rules; service migrations do not create their database.
 
@@ -38,7 +38,7 @@ After starting the platform PostgreSQL profile, apply or inspect the owned schem
 - `GET /ready`: process and configured PostgreSQL readiness.
 - `GET /metrics`: Prometheus text format
 - `POST /v1/auth/register`: JSON `{ "email", "name", "password" }`; passwords require 12–128 characters
-- `POST /v1/auth/login`: JSON `{ "email", "password" }`; returns a 15 minute HS256 access token and a refresh token
+- `POST /v1/auth/login`: JSON `{ "email", "password" }`; returns a 15 minute ES256 access token and a refresh token
 - `POST /v1/auth/refresh`: JSON `{ "refresh_token" }`; rotates the one-use refresh token and returns a new token pair
 - `POST /v1/auth/logout`: JSON `{ "refresh_token" }`; revokes the refresh token
 - `GET /v1/users/me`: requires `Authorization: Bearer <access-token>`
@@ -68,7 +68,7 @@ make hooks
 
 ```sh
 docker build -t identity-service:local .
-docker run --rm -p 8080:8080 -e HTTP_ADDR=:8080 -e JWT_SECRET='replace-with-a-random-secret-of-at-least-32-characters' identity-service:local
+docker run --rm -p 8080:8080 -e HTTP_ADDR=:8080 -e JWT_KEY_ID -e JWT_PRIVATE_KEY identity-service:local
 ```
 
 ## Architecture boundaries

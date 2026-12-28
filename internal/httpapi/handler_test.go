@@ -3,6 +3,8 @@ package httpapi
 import (
 	"encoding/json"
 	"fmt"
+	"github.com/project-symphony-suite/identity-service/internal/config"
+	"github.com/project-symphony-suite/identity-service/internal/testkeys"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -15,7 +17,7 @@ func TestOperationalEndpoints(t *testing.T) {
 			req := httptest.NewRequestWithContext(t.Context(), http.MethodGet, path, nil)
 			res := httptest.NewRecorder()
 
-			NewHandler().ServeHTTP(res, req)
+			NewIdentityHandler(NewMemoryRepository(), testSigning(t)).ServeHTTP(res, req)
 
 			if res.Code != http.StatusOK {
 				t.Fatalf("status = %d, want %d", res.Code, http.StatusOK)
@@ -32,7 +34,7 @@ func TestOperationalEndpoints(t *testing.T) {
 }
 
 func TestRegisterLoginAndReadProfile(t *testing.T) {
-	handler := NewIdentityHandler(NewMemoryRepository(), []byte("test-signing-key-with-at-least-32-chars"))
+	handler := NewIdentityHandler(NewMemoryRepository(), testSigning(t))
 	register := httptest.NewRecorder()
 	handler.ServeHTTP(register, httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/v1/auth/register", strings.NewReader(`{"email":"user@example.com","name":"Test User","password":"a-long-test-password"}`)))
 	if register.Code != http.StatusCreated {
@@ -57,7 +59,7 @@ func TestRegisterLoginAndReadProfile(t *testing.T) {
 }
 
 func TestIdentityRejectsDuplicateAndUnauthenticatedProfile(t *testing.T) {
-	handler := NewIdentityHandler(NewMemoryRepository(), []byte("test-signing-key-with-at-least-32-chars"))
+	handler := NewIdentityHandler(NewMemoryRepository(), testSigning(t))
 	body := `{"email":"user@example.com","name":"Test User","password":"a-long-test-password"}`
 	for i := 0; i < 2; i++ {
 		response := httptest.NewRecorder()
@@ -78,7 +80,7 @@ func TestIdentityRejectsDuplicateAndUnauthenticatedProfile(t *testing.T) {
 }
 
 func TestRefreshRotatesAndLogoutRevokesToken(t *testing.T) {
-	handler := NewIdentityHandler(NewMemoryRepository(), []byte("test-signing-key-with-at-least-32-chars"))
+	handler := NewIdentityHandler(NewMemoryRepository(), testSigning(t))
 	post := func(path, body string) *httptest.ResponseRecorder {
 		response := httptest.NewRecorder()
 		handler.ServeHTTP(response, httptest.NewRequestWithContext(t.Context(), http.MethodPost, path, strings.NewReader(body)))
@@ -117,7 +119,7 @@ func TestMetricsEndpoint(t *testing.T) {
 	req := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/metrics", nil)
 	res := httptest.NewRecorder()
 
-	NewHandler().ServeHTTP(res, req)
+	NewIdentityHandler(NewMemoryRepository(), testSigning(t)).ServeHTTP(res, req)
 
 	if res.Code != http.StatusOK {
 		t.Fatalf("status = %d, want %d", res.Code, http.StatusOK)
@@ -131,7 +133,7 @@ func TestUnknownPathReturnsNotFound(t *testing.T) {
 	req := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/missing", nil)
 	res := httptest.NewRecorder()
 
-	NewHandler().ServeHTTP(res, req)
+	NewIdentityHandler(NewMemoryRepository(), testSigning(t)).ServeHTTP(res, req)
 
 	if res.Code != http.StatusNotFound {
 		t.Fatalf("status = %d, want %d", res.Code, http.StatusNotFound)
@@ -142,7 +144,7 @@ func TestUnsupportedMethodReturnsMethodNotAllowed(t *testing.T) {
 	req := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/health", nil)
 	res := httptest.NewRecorder()
 
-	NewHandler().ServeHTTP(res, req)
+	NewIdentityHandler(NewMemoryRepository(), testSigning(t)).ServeHTTP(res, req)
 
 	if res.Code != http.StatusMethodNotAllowed {
 		t.Fatalf("status = %d, want %d", res.Code, http.StatusMethodNotAllowed)
@@ -153,7 +155,7 @@ func TestRequestIDIsGenerated(t *testing.T) {
 	req := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/health", nil)
 	res := httptest.NewRecorder()
 
-	NewHandler().ServeHTTP(res, req)
+	NewIdentityHandler(NewMemoryRepository(), testSigning(t)).ServeHTTP(res, req)
 
 	if got := res.Header().Get("X-Request-ID"); got == "" {
 		t.Fatal("X-Request-ID header is empty")
@@ -161,7 +163,7 @@ func TestRequestIDIsGenerated(t *testing.T) {
 }
 
 func TestRegistrationPolicy(t *testing.T) {
-	handler := NewIdentityHandler(failedUsers{}, []byte("test-signing-key-with-at-least-32-chars"))
+	handler := NewIdentityHandler(failedUsers{}, testSigning(t))
 	// Only a valid request reaches the failing repository.
 	check := func(email, name, password string, valid bool) {
 		t.Helper()
@@ -197,7 +199,7 @@ func TestRegistrationPolicy(t *testing.T) {
 }
 
 func TestUnicodeRegistrationLogin(t *testing.T) {
-	handler := NewIdentityHandler(NewMemoryRepository(), []byte("test-signing-key-with-at-least-32-chars"))
+	handler := NewIdentityHandler(NewMemoryRepository(), testSigning(t))
 	password := strings.Repeat("😀", 128)
 	for _, tc := range []struct {
 		path, body string
@@ -212,4 +214,8 @@ func TestUnicodeRegistrationLogin(t *testing.T) {
 			t.Fatalf("%s: %d", tc.path, res.Code)
 		}
 	}
+}
+
+func testSigning(t *testing.T) *config.Signing {
+	return &config.Signing{ID: "test", Key: testkeys.Key(t)}
 }
