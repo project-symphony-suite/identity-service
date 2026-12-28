@@ -12,16 +12,20 @@ import (
 )
 
 type Signing struct {
-	Key     *ecdsa.PrivateKey
-	ID      string
-	Drivers map[string]bool
+	Key         *ecdsa.PrivateKey
+	ID          string
+	Drivers     map[string]bool
+	PreviousID  string
+	PreviousKey *ecdsa.PublicKey
 }
 
 var Subject = regexp.MustCompile("^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$")
 
+var keyIDPattern = regexp.MustCompile("^[a-zA-Z0-9_-]{1,64}$")
+
 func loadSigning() (*Signing, error) {
 	id := os.Getenv("JWT_KEY_ID")
-	if !regexp.MustCompile("^[a-zA-Z0-9_-]{1,64}$").MatchString(id) {
+	if !keyIDPattern.MatchString(id) {
 		return nil, errors.New("invalid JWT_KEY_ID")
 	}
 	key, err := jwt.ParseECPrivateKeyFromPEM([]byte(os.Getenv("JWT_PRIVATE_KEY")))
@@ -37,5 +41,26 @@ func loadSigning() (*Signing, error) {
 			signing.Drivers[sub] = true
 		}
 	}
+	if err := signing.loadPreviousKey(); err != nil {
+		return nil, err
+	}
 	return signing, nil
+}
+
+func (signing *Signing) loadPreviousKey() error {
+	previousID := os.Getenv("JWT_PREVIOUS_KEY_ID")
+	raw := os.Getenv("JWT_PREVIOUS_PUBLIC_KEY")
+	if previousID == "" && raw == "" {
+		return nil
+	}
+	if !keyIDPattern.MatchString(previousID) || previousID == signing.ID {
+		return errors.New("invalid JWT_PREVIOUS_KEY_ID")
+	}
+	publicKey, err := jwt.ParseECPublicKeyFromPEM([]byte(raw))
+	if err != nil || publicKey == nil || publicKey.Curve != elliptic.P256() || publicKey.Equal(&signing.Key.PublicKey) {
+		return errors.New("JWT_PREVIOUS_PUBLIC_KEY must be a distinct P-256 public key")
+	}
+	signing.PreviousID = previousID
+	signing.PreviousKey = publicKey
+	return nil
 }
