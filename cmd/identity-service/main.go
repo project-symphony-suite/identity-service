@@ -48,7 +48,7 @@ func run(ctx context.Context, logger *slog.Logger) error {
 	}
 	server := &http.Server{
 		Addr:              cfg.HTTPAddr,
-		Handler:           requestLogging(logger, httpapi.NewIdentityHandler(users, []byte(cfg.JWTSecret))),
+		Handler:           requestLogging(logger, httpapi.NewIdentityHandler(users, cfg.Signing)),
 		ReadHeaderTimeout: 5 * time.Second,
 		ReadTimeout:       10 * time.Second, WriteTimeout: 15 * time.Second, IdleTimeout: time.Minute,
 	}

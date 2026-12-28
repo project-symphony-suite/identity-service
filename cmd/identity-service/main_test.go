@@ -2,17 +2,17 @@ package main
 
 import (
 	"context"
+	"github.com/project-symphony-suite/identity-service/internal/testkeys"
 	"go.uber.org/goleak"
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
-	"strings"
 	"testing"
 )
 
 func TestMain(m *testing.M) { goleak.VerifyTestMain(m) }
 func TestStartup(t *testing.T) {
-	t.Setenv("JWT_SECRET", strings.Repeat("x", 32))
+	testkeys.Configure(t)
 	t.Setenv("HTTP_ADDR", "bad")
 	if run(t.Context(), slog.Default()) == nil {
 		t.Fatal("accepted invalid address")

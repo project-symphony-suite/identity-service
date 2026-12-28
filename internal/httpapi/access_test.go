@@ -1,0 +1,42 @@
+package httpapi
+
+import (
+	"net/http/httptest"
+	"testing"
+	"time"
+
+	"github.com/golang-jwt/jwt/v5"
+)
+
+func TestProfilePolicy(t *testing.T) {
+	signing := testSigning(t)
+	handler := NewIdentityHandler(NewMemoryRepository(), signing)
+	now := time.Now().Unix()
+	for _, tc := range []struct {
+		claim string
+		value any
+		want  int
+	}{
+		{"iss", "other", 401}, {"aud", "wrong", 401}, {"exp", now - 1, 401}, {"iat", now + 60, 401}, {"iat", nil, 401}, {"exp", nil, 401}, {"exp", now + 901, 401}, {"nbf", now + 100, 401}, {"sub", "bad", 401}, {"role", "admin", 403}, {"role", "driver", 404}, {"kid", "other", 401},
+	} {
+		claims := jwt.MapClaims{"sub": "00000000-0000-4000-8000-000000000001", "iss": "identity-service", "aud": "symphony-api", "iat": now, "exp": now + 120, "role": "guest"}
+		token := jwt.NewWithClaims(jwt.SigningMethodES256, claims)
+		token.Header["kid"] = signing.ID
+		if tc.claim == "kid" {
+			token.Header["kid"] = tc.value
+		} else {
+			claims[tc.claim] = tc.value
+		}
+		raw, err := token.SignedString(signing.Key)
+		if err != nil {
+			t.Fatal(err)
+		}
+		req := httptest.NewRequestWithContext(t.Context(), "GET", "/v1/users/me", nil)
+		req.Header.Set("Authorization", "Bearer "+raw)
+		w := httptest.NewRecorder()
+		handler.ServeHTTP(w, req)
+		if w.Code != tc.want {
+			t.Errorf("%s: got %d want %d", tc.claim, w.Code, tc.want)
+		}
+	}
+}
